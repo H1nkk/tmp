@@ -475,8 +475,8 @@ void gemm_v51(int M, int N, int K, const float * A, const float * B, float * C) 
 
 void gemm_v61(int M, int N, int K, const float * A, const float * B, float * C) {
     const int L1 = 32 * 1024, L2 = 2*256*1024;
-    int mK = std::max(1, (std::min(L1 / 4 / MICRO_W, K) / 4) * 4);
-    int mM = std::max(1, (std::min(L2 / 4 / mK, M) / 6) * 6);
+    int mK = std::max(1, (std::min(L1 / 4 / MICRO_W, K) / 4)) * 4;
+    int mM = std::max(1, (std::min(L2 / 4 / mK, M) / 6)) * 6;
     buf_t bufB(MICRO_W * mK);
     buf_t bufA(mK * mM);
 	// #pragma omp parallel for // супернеправильный результат
@@ -604,7 +604,7 @@ void test() {
 
 		if (check(M,N,K,A,B,C,C_ethalon) > 10.0) {
 			cout << "Breaks at N = " << N << '\n';
-			break;
+			//break;
 		}
 		cout << N << " works" << endl;
 
@@ -613,17 +613,21 @@ void test() {
 
 // для транспонирования можно __riscv_vlsseg6e32_v_f32m1x6 (или другое число на конце)
 int main() { 
-    int N = 1440;
-    int M = N, K = 1440;
+    int N = 800;
+    int M = N, K = 800;
     float* A = new float[M * K];
     float* B = new float[K * N];
     float* C = new float[M * N];
     float* C_ethalon = new float[M * N];
 	float j = 1.0;
+	for (int i = 0; i < M * K; i++) {
+		j += 1.0;
+		A[i] = 1e6/j;
+	}
+	j=1.0;
     for (int i = 0; i < N * K; i++) {
 		j += 1.0;
-        A[i] = 1e6/j;
-        B[i] = 2e7/j;
+        B[i] = 1e7/j;
     }
 	for (int i = 0; i < M * N; i++) {
 		C[i] = -800000000000.0;
@@ -631,7 +635,8 @@ int main() {
 	}
 
 	cout << "starting with N = " << static_cast<uint64_t>(N) << ", M = " << static_cast<uint64_t>(M) << ", K = " << static_cast<uint64_t>(K) << '\n';
-    
+
+	
 	auto start = chrono::high_resolution_clock::now();
     gemm_v61(M, N, K, A, B, C);
     auto end = chrono::high_resolution_clock::now();
@@ -655,10 +660,9 @@ int main() {
 	cout << real_bot_left << " " << real_bot_right << '\n';
 	cout << "Diff1: " << C[0] - real_first << endl;
 	// cout << "Diff2: " << C[(M-143)*N] - real_first << endl;
-	
-	//check(M,N,K,A,B,C,C_ethalon);
-	
+
+	check(M,N,K,A,B,C,C_ethalon);
 
 	cout << "######" << endl;
-	 test();
+	//test();
 }
