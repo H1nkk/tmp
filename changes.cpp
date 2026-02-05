@@ -38,7 +38,6 @@ void calc_left(int M, int N, int K, const float * A, const float * B, float * C)
 	}
 	
 	// досчитываем право без той части что уже посчитана
-	
 	for (int row = 0; row < M - left_height; row++) {
 		float *c = C + row * N;
 		for (int col = N - left_width; col < N; col++) 
@@ -50,30 +49,6 @@ void calc_left(int M, int N, int K, const float * A, const float * B, float * C)
 				c[col] += a * b[col];
 		}
 	}
-	/*
-	for (int row = 0; row < M - left_height; row++ ){ // тут может быть надо row <= а не row < (не, всё ок)
-		for (int col = N - left_width; col < N; col++) {
-			C[row * N + col] = 0;
-			for (int k = 0; k < K; k++) {
-				C[row * N + col] += A[row*K + k] * B[k*N + col];
-			}
-		}
-	} */
-	
-	/*
-	for (int i = 0; i < M; ++i) {
-        float * c = C + i * N;
-        for (int j = 0; j < N; ++j)
-            c[j] = 0;
-        for (int k = 0; k < K; ++k)
-        {
-            const float * b = B + k * N;
-            float a = A[i*K + k];
-            for (int j = 0; j < N; ++j)
-                c[j] += a * b[j];
-        }
-    }
-	*/
 }
 
 
@@ -336,14 +311,14 @@ void init_c(int M, int N, float * C, int ldc) { // НАДО переписать
 		int j;
         for (j = 0; j < N; j += 8)
 			fill_zeros(C + j, 8);
-		/*
+		
 		if (N % 8 != 0) {
 			j -= 8;
 			for (j; j < N;j++) {
 				C[j] = 0;
 			}
 		}
-		*/
+		
 		C += ldc;
 	}
 }
@@ -367,6 +342,17 @@ void reorder_b_32(int K, const float * B, int ldb, float * bufB) {
     }
 }
 
+
+void macro_v5(int M, int N, int K, const float * A, int lda, 
+    const float * B, int ldb, float * bufB, float * C, int ldc){
+    for (int j = 0; j + MICRO_W - 1 < N; j += MICRO_W)
+    {
+        reorder_b_32(K, B + j, ldb, bufB);
+        for (int i = 0; i + MICRO_H - 1 < M; i += MICRO_H)
+            micro_6x32(K, A + i*lda, lda, 1, bufB, MICRO_W, C + i*ldc + j, ldc);
+    }
+	//calc_left(M,N,K,A,B,C);
+}
 
 void reorder_a_6(const float * A, int lda, int M, int K, float * bufA) {
     //#pragma omp parallel for
@@ -439,30 +425,6 @@ void macro_v6(int M, int N, int K, const float * A, const float * B, int ldb, fl
     }
 }
 
-void gemm_v61(int M, int N, int K, const float * A, const float * B, float * C) {
-    const int L1 = 32 * 1024, L2 = 2*256*1024;
-    int mK = (std::min(L1 / 4 / MICRO_W, K) / 4) * 4;
-    int mM = (std::min(L2 / 4 / mK, M) / 6) * 6;
-    buf_t bufB(MICRO_W * mK);
-    buf_t bufA(mK * mM);
-	// #pragma omp parallel for // супернеправильный результат
-    for(int k = 0; k < K; k += mK)
-    {
-        int dK = std::min(K, k + mK) - k;
-		// #pragma omp parallel for // супернеправильный результат
-        for (int i = 0; i < M; i += mM)
-        {
-            int dM = std::min(M, i + mM) - i;
-            if (k == 0)
-                init_c(dM, N, C + i * N, N);
-            reorder_a_6(A + i * K + k, K, dM, dK, bufA.p);
-            macro_v6(dM, N, dK, bufA.p, B + k * N, N, bufB.p, C + i * N, N);
-        }
-    }
-	
-	calc_left(M,N,K,A,B,C);
-}
-
 void gemm_v31(int M, int N, int K, const float * A, const float * B, float * C) {
     int i;
 	for (i = 0; i + MICRO_H - 1< M; i += MICRO_H)
@@ -494,16 +456,6 @@ void gemm_v41(int M, int N, int K, const float * A, const float * B, float * C) 
 	calc_left(M,N,K,A,B,C);
 }
 
-void macro_v5(int M, int N, int K, const float * A, int lda, 
-    const float * B, int ldb, float * bufB, float * C, int ldc){
-    for (int j = 0; j < N; j += MICRO_W)
-    {
-        reorder_b_32(K, B + j, ldb, bufB);
-        for (int i = 0; i  < M; i += MICRO_H)
-            micro_6x32(K, A + i*lda, lda, 1, bufB, MICRO_W, C + i*ldc + j, ldc);
-    }
-}
-
 void gemm_v51(int M, int N, int K, const float * A, const float * B, float * C) {
     const int L1 = 32 * 1024;
     int mK = std::min(L1 / 4 / MICRO_W, K);
@@ -513,13 +465,41 @@ void gemm_v51(int M, int N, int K, const float * A, const float * B, float * C) 
     {
         int dK = std::min(K, k + mK) - k;
 		if (k == 0) {
-				init_c(M, N, C, N);
+			init_c(M, N, C, N);
 		}
         macro_v5(M, N, dK, A + k, K, B + k*N, N, bufB.p, C, N);
     }
 	
+	 calc_left(M,N,K,A,B,C);
+}
+
+void gemm_v61(int M, int N, int K, const float * A, const float * B, float * C) {
+    const int L1 = 32 * 1024, L2 = 2*256*1024;
+    int mK = std::max(1, (std::min(L1 / 4 / MICRO_W, K) / 4) * 4);
+    int mM = std::max(1, (std::min(L2 / 4 / mK, M) / 6) * 6);
+    buf_t bufB(MICRO_W * mK);
+    buf_t bufA(mK * mM);
+	// #pragma omp parallel for // супернеправильный результат
+    for(int k = 0; k < K; k += mK)
+    {
+		// cout << "in k" << endl;
+        int dK = std::min(K, k + mK) - k;
+		// #pragma omp parallel for // супернеправильный результат
+        for (int i = 0; i < M; i += mM)
+        {
+			// cout << "in i" << endl;
+
+            int dM = std::min(M, i + mM) - i;
+            if (k == 0)
+                init_c(dM, N, C + i * N, N);
+            reorder_a_6(A + i * K + k, K, dM, dK, bufA.p);
+            macro_v6(dM, N, dK, bufA.p, B + k * N, N, bufB.p, C + i * N, N);
+        }
+    }
+	
 	calc_left(M,N,K,A,B,C);
 }
+
 
  void gemm_v21(int M, int N, int K, const float * A, const float * B, float * C) {
     for (int i = 0; i < M; ++i)
@@ -594,13 +574,15 @@ float check(int M, int N, int K, const float * A, const float * B, float * C, fl
 }
 
 void test() {
+	int M=501,N=501,K=501;
+	
+	float* A = new float[M * K];
+	float* B = new float[K * N];
+	float* C = new float[M * N];
+	float* C_ethalon = new float[M * N];
 	for (int N = 4; N < 501; N++) {
-		
 		int M = N, K = 500;
-		float* A = new float[M * K];
-		float* B = new float[K * N];
-		float* C = new float[M * N];
-		float* C_ethalon = new float[M * N];
+
 		float j = 1.0;
 		for (int i = 0; i < N * K; i++) {
 			j += 1.0;
@@ -608,28 +590,31 @@ void test() {
 			B[i] = 6345.34;
 		}
 		for (int i = 0; i < M * N; i++) {
-			C[i] = -800000000000.0;
-			C_ethalon[i] = -80000000000.0;
+			C[i] = -1e20;
+			C_ethalon[i] = -1e20;
 		}
+
 		// cout << fixed;
 		// cout << A[1] * 1000000.0 << " " << B[1] * 1000000.0<< "\n";
 		//printf("starting with N = %d, M = %d, K = %d \n", N, M, K);
 		// cout << "starting with N = " << static_cast<uint64_t>(N) << ", M = " << static_cast<uint64_t>(M) << ", K = " << static_cast<uint64_t>(K) << '\n';
-		
+				cout << "here\n" << endl;
+
 		gemm_v61(M, N, K, A, B, C);
-		
+
 		if (check(M,N,K,A,B,C,C_ethalon) > 10.0) {
 			cout << "Breaks at N = " << N << '\n';
 			break;
 		}
 		cout << N << " works" << endl;
+
 	}
 }
 
-// для транспонирования надо __riscv_vlsseg6e32_v_f32m1x6 (или другое число на конце)
-int main() { // пока работает только когда размеры кратны 144
-    int N = 32;
-    int M = N, K = 500;
+// для транспонирования можно __riscv_vlsseg6e32_v_f32m1x6 (или другое число на конце)
+int main() { 
+    int N = 1440;
+    int M = N, K = 1440;
     float* A = new float[M * K];
     float* B = new float[K * N];
     float* C = new float[M * N];
@@ -637,24 +622,22 @@ int main() { // пока работает только когда размеры
 	float j = 1.0;
     for (int i = 0; i < N * K; i++) {
 		j += 1.0;
-        A[i] = -5443.423;
-        B[i] = 6345.34;
+        A[i] = 1e6/j;
+        B[i] = 2e7/j;
     }
 	for (int i = 0; i < M * N; i++) {
 		C[i] = -800000000000.0;
 		C_ethalon[i] = -80000000000.0;
 	}
-	// cout << fixed;
-	// cout << A[1] * 1000000.0 << " " << B[1] * 1000000.0<< "\n";
-	//printf("starting with N = %d, M = %d, K = %d \n", N, M, K);
+
 	cout << "starting with N = " << static_cast<uint64_t>(N) << ", M = " << static_cast<uint64_t>(M) << ", K = " << static_cast<uint64_t>(K) << '\n';
     
 	auto start = chrono::high_resolution_clock::now();
-    gemm_v51(M, N, K, A, B, C);
+    gemm_v61(M, N, K, A, B, C);
     auto end = chrono::high_resolution_clock::now();
     auto elapsed = chrono::duration_cast<chrono::microseconds>(end - start);
     cout << "TIME:\n";
-    cout << elapsed.count() / 1000000.0<< '\n';
+    cout << elapsed.count() / 1000000.0 << '\n';
 	
     cout << "Result matrix top-left, top-right, bottom-left, bottom-right elements:\n";
     cout << C[0] << ' ' << C[N - 1] << '\n';
@@ -670,10 +653,12 @@ int main() { // пока работает только когда размеры
 	
 	cout << "Real elements:\n" << real_first << " " << real_top_right << "\n";
 	cout << real_bot_left << " " << real_bot_right << '\n';
+	cout << "Diff1: " << C[0] - real_first << endl;
+	// cout << "Diff2: " << C[(M-143)*N] - real_first << endl;
 	
-	check(M,N,K,A,B,C,C_ethalon);
+	//check(M,N,K,A,B,C,C_ethalon);
 	
 
 	cout << "######" << endl;
-	// test();
+	 test();
 }
